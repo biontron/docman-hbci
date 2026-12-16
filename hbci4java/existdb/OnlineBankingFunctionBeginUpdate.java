@@ -20,33 +20,17 @@ import org.exist.xquery.value.ValueSequence;
 
 /**
  * Startet den FinTS-Dialog auf einem eigenen Thread und kehrt sofort zurück.
- * Eine Signatur, damit function-lookup in eXist 5.2 die Funktion findet.
+ * Genau ein String-Argument: ein statischer 19-Argument-Aufruf lädt module_banking
+ * in eXist nicht (HTTP 405), und function-lookup auf Arity 19 bleibt leer.
  */
 public class OnlineBankingFunctionBeginUpdate extends BasicFunction {
 
 	public final static FunctionSignature signature = new FunctionSignature(
 			new QName("beginUpdate", OnlineBankingModule.NAMESPACE_URI, OnlineBankingModule.PREFIX),
-			"Start HBCI/FinTS update on a background thread and return immediately",
+			"Start HBCI/FinTS update on a background thread. Argument is an XML specification.",
 			new SequenceType[] {
-					new FunctionParameterSequenceType("AccountID", Type.STRING, Cardinality.EXACTLY_ONE, "AccountID"),
-					new FunctionParameterSequenceType("Country", Type.STRING, Cardinality.EXACTLY_ONE, "Country DE"),
-					new FunctionParameterSequenceType("Port", Type.INTEGER, Cardinality.ZERO_OR_ONE, "Port 443"),
-					new FunctionParameterSequenceType("BLZ", Type.LONG, Cardinality.EXACTLY_ONE, "BLZ"),
-					new FunctionParameterSequenceType("BIC", Type.STRING, Cardinality.EXACTLY_ONE, "BIC"),
-					new FunctionParameterSequenceType("IBAN", Type.STRING, Cardinality.EXACTLY_ONE, "IBAN"),
-					new FunctionParameterSequenceType("BankAccount", Type.STRING, Cardinality.EXACTLY_ONE, "Account number"),
-					new FunctionParameterSequenceType("BankUserID", Type.STRING, Cardinality.EXACTLY_ONE, "User ID"),
-					new FunctionParameterSequenceType("CustomerID", Type.STRING, Cardinality.EXACTLY_ONE, "Customer ID"),
-					new FunctionParameterSequenceType("Secret", Type.STRING, Cardinality.EXACTLY_ONE, "Passport passphrase"),
-					new FunctionParameterSequenceType("AuthType", Type.INTEGER, Cardinality.EXACTLY_ONE, "SecMech 9xx"),
-					new FunctionParameterSequenceType("Pin", Type.STRING, Cardinality.EXACTLY_ONE, "Online PIN"),
-					new FunctionParameterSequenceType("MessageURL", Type.STRING, Cardinality.ZERO_OR_ONE, "Message URL (PUT)"),
-					new FunctionParameterSequenceType("ResponseURL", Type.STRING, Cardinality.ZERO_OR_ONE, "Response URL (GET)"),
-					new FunctionParameterSequenceType("Authentication", Type.STRING, Cardinality.ZERO_OR_ONE, "Authentication Header"),
-					new FunctionParameterSequenceType("PassportPath", Type.STRING, Cardinality.ZERO_OR_ONE, "Persistent passport file path"),
-					new FunctionParameterSequenceType("Mode", Type.STRING, Cardinality.ZERO_OR_ONE, "interactive or auto"),
-					new FunctionParameterSequenceType("StartDate", Type.DATE, Cardinality.EXACTLY_ONE, "Start-date YYYY-MM-DD"),
-					new FunctionParameterSequenceType("EndDate", Type.DATE, Cardinality.EXACTLY_ONE, "End-date YYYY-MM-DD")
+					new FunctionParameterSequenceType("Spec", Type.STRING, Cardinality.EXACTLY_ONE,
+							"XML with account-key, country, port, blz, bic, iban, account, user, customer, secret, auth-type, pin, message-in, message-out, auth-header, passport, mode, start, end")
 			},
 			new FunctionReturnSequenceType(Type.STRING, Cardinality.ZERO_OR_MORE, "started acknowledgement"));
 
@@ -56,40 +40,81 @@ public class OnlineBankingFunctionBeginUpdate extends BasicFunction {
 
 	public Sequence eval(Sequence[] args, Sequence contextSequence) throws XPathException {
 		ValueSequence result = new ValueSequence();
-		if (args == null) {
-			return Sequence.EMPTY_SEQUENCE;
+		if (args == null || args.length == 0 || args[0].isEmpty()) {
+			result.add(new StringValue("beginUpdate: Spezifikation fehlt"));
+			return result;
 		}
+		String xml = args[0].getStringValue();
 		Date start;
 		Date end;
+		int port;
+		int authType;
 		try {
-			start = parseDay(args[17].getStringValue());
-			end = parseDay(args[18].getStringValue());
+			start = parseDay(tag(xml, "start"));
+			end = parseDay(tag(xml, "end"));
+			String portText = tag(xml, "port");
+			port = portText.length() == 0 ? 443 : Integer.parseInt(portText);
+			authType = Integer.parseInt(tag(xml, "auth-type"));
 		} catch (ParseException e) {
+			result.add(new StringValue("Es ist ein unerwarteter Fehler beim Aufruf der Funktion aufgetreten: " + e));
+			return result;
+		} catch (NumberFormatException e) {
 			result.add(new StringValue("Es ist ein unerwarteter Fehler beim Aufruf der Funktion aufgetreten: " + e));
 			return result;
 		}
 		String started = OnlineBanking.beginUpdate(
-				args[0].getStringValue(),
-				args[1].getStringValue(),
-				args[2].isEmpty() ? 443 : Integer.parseInt(args[2].getStringValue()),
-				args[3].getStringValue(),
-				args[4].getStringValue(),
-				args[5].getStringValue(),
-				args[6].getStringValue(),
-				args[7].getStringValue(),
-				args[8].getStringValue(),
-				args[9].getStringValue(),
-				Integer.parseInt(args[10].getStringValue()),
-				args[11].getStringValue(),
-				args[12].isEmpty() ? null : args[12].getStringValue(),
-				args[13].isEmpty() ? null : args[13].getStringValue(),
-				args[14].isEmpty() ? null : args[14].getStringValue(),
-				args.length > 15 && !args[15].isEmpty() ? args[15].getStringValue() : null,
-				args.length > 16 && !args[16].isEmpty() ? args[16].getStringValue() : "interactive",
+				tag(xml, "account-key"),
+				emptyAs(tag(xml, "country"), "DE"),
+				Integer.valueOf(port),
+				tag(xml, "blz"),
+				tag(xml, "bic"),
+				tag(xml, "iban"),
+				tag(xml, "account"),
+				tag(xml, "user"),
+				tag(xml, "customer"),
+				tag(xml, "secret"),
+				Integer.valueOf(authType),
+				tag(xml, "pin"),
+				emptyToNull(tag(xml, "message-in")),
+				emptyToNull(tag(xml, "message-out")),
+				emptyToNull(tag(xml, "auth-header")),
+				emptyToNull(tag(xml, "passport")),
+				emptyAs(tag(xml, "mode"), "interactive"),
 				start,
 				end);
 		result.add(new StringValue(started));
 		return result;
+	}
+
+	private static String emptyAs(String value, String fallback) {
+		return value == null || value.length() == 0 ? fallback : value;
+	}
+
+	private static String emptyToNull(String value) {
+		return value == null || value.length() == 0 ? null : value;
+	}
+
+	private static String tag(String xml, String name) {
+		String open = "<" + name + ">";
+		String close = "</" + name + ">";
+		int start = xml.indexOf(open);
+		if (start < 0) {
+			return "";
+		}
+		int end = xml.indexOf(close, start + open.length());
+		if (end < 0) {
+			return "";
+		}
+		return unescape(xml.substring(start + open.length(), end).trim());
+	}
+
+	private static String unescape(String value) {
+		return value
+				.replace("&lt;", "<")
+				.replace("&gt;", ">")
+				.replace("&quot;", "\"")
+				.replace("&apos;", "'")
+				.replace("&amp;", "&");
 	}
 
 	private static Date parseDay(String raw) throws ParseException {

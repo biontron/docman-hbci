@@ -18,7 +18,6 @@ import java.util.HashMap;
 import org.kapott.hbci.GV.HBCIJob;
 import org.kapott.hbci.GV_Result.GVRKUms;
 import org.kapott.hbci.GV_Result.GVRKUms.UmsLine;
-import org.kapott.hbci.GV_Result.GVRSaldoReq;
 import org.kapott.hbci.callback.AbstractHBCICallback;
 import org.kapott.hbci.exceptions.HBCI_Exception;
 import org.kapott.hbci.manager.BankInfo;
@@ -453,7 +452,11 @@ Geschäftsvorfall-Codes:
             throw new ScaRequiredException(challengeType, challengeXml);
         }
         String tan = messageHandler.readMessage();
-        return tan;
+        if (tan == null || tan.trim().length() == 0) {
+            messageHandler.sendMessage("Die Bank verlangt eine TAN. Es ist keine Eingabe angekommen.");
+            throw new HBCI_Exception("TAN fehlt");
+        }
+        return tan.trim();
     } 
 
 
@@ -590,18 +593,18 @@ hbciHandle = new HBCIHandler(HBCIUtils.getParam("client.passport.hbciversion.def
                 messageHandler.sendMessage("Anzahl Konten: " + konten.length);
 
                 for (int i = 0; i < konten.length; i++) {
-                    String number = stringValueRaw(konten[i].number);
-                    String withSub = number + stringValueRaw(konten[i].subnumber);
-                    if (accountNumbersMatch(BankAccount, number) || accountNumbersMatch(BankAccount, withSub))
+                    if (kontoMatches(konten[i]))
                         konto = konten[i];
                 }
             }
 
             if (konto == null) {
-                String errorMsg = "No account '" + stringValue(BankAccount) + "' given. Possible accounts are:";
+                String errorMsg = "No account '" + stringValue(BankAccount) + "' iban '" + stringValue(Iban)
+                        + "' given. Possible accounts are:";
                 for (int i = 0; i < konten.length; i++) {
                     errorMsg += " Konto #" + i + ":" + stringValue(konten[i].number);
                     errorMsg += " bzw. #" + stringValue(konten[i].number) + stringValue(konten[i].subnumber);
+                    errorMsg += " iban=" + stringValue(konten[i].iban);
                 }
                 return error(passport, handle, errorMsg);
             } else {
@@ -971,9 +974,7 @@ hbciHandle = new HBCIHandler(HBCIUtils.getParam("client.passport.hbciversion.def
         if (suggestedNumber != null && suggestedNumber.trim().length() > 0) {
             String want = suggestedNumber.trim();
             for (int i = 0; i < konten.length; i++) {
-                String number = stringValueRaw(konten[i].number);
-                String withSub = number + stringValueRaw(konten[i].subnumber);
-                if (accountNumbersMatch(want, number) || accountNumbersMatch(want, withSub)) {
+                if (kontoMatches(konten[i], want)) {
                     return konten[i];
                 }
             }
@@ -1330,21 +1331,9 @@ hbciHandle = new HBCIHandler(HBCIUtils.getParam("client.passport.hbciversion.def
                 enrichKontoFromConfig(konto);
                 System.err.println("Konto: " + konto + " bic=" + konto.bic + " iban=" + konto.iban);
 
-                // Saldo ist optional: DKB u. a. lehnen HKSAL/Saldo8 im Dialog ab
-                // („Fehler beim Hinzufügen des Auftrages Saldo8“), Umsätze gehen trotzdem.
-                HBCIJob saldoJob = null;
-                try {
-                    saldoJob = handle.newJob("SaldoReq");
-                    saldoJob.setParam("my", konto);
-                    saldoJob.addToQueue();
-                } catch (Exception saldoEx) {
-                    System.err.println("SaldoReq uebersprungen: " + causeChain(saldoEx));
-                    if (messageHandler != null) {
-                        messageHandler.sendMessage("SaldoReq uebersprungen: " + rootMessage(saldoEx));
-                    }
-                    saldoJob = null;
-                }
-
+                // Nur der Umsatz-Auftrag. Ein zusätzliches SaldoReq im selben Dialog
+                // lässt die Bank die photoTAN annehmen und den ganzen Dialog danach ablehnen.
+                // Der Saldo steht an den Umsatzzeilen.
                 HBCIJob umsatzJob = handle.newJob("KUmsAll");
                 umsatzJob.setParam("my", konto);
                 umsatzJob.setParam("startdate", StartDate);
@@ -1352,33 +1341,18 @@ hbciHandle = new HBCIHandler(HBCIUtils.getParam("client.passport.hbciversion.def
                 umsatzJob.addToQueue();
 
                 HBCIExecStatus status = handle.execute();
-
-                if (!status.isOK())
-                    return error(passport, handle, status.toString());
-
-                Value saldo = null;
-                if (saldoJob != null) {
-                    try {
-                        GVRSaldoReq saldoResult = (GVRSaldoReq) saldoJob.getJobResult();
-                        if (saldoResult.isOK() && saldoResult.getEntries() != null
-                                && saldoResult.getEntries().length > 0
-                                && saldoResult.getEntries()[0].ready != null) {
-                            saldo = saldoResult.getEntries()[0].ready.value;
-                        } else if (!saldoResult.isOK()) {
-                            System.err.println("SaldoReq Ergebnis nicht OK, fahre mit Umsaetzen fort: "
-                                    + saldoResult.toString());
-                        }
-                    } catch (Exception saldoResEx) {
-                        System.err.println("SaldoReq Auswertung fehlgeschlagen: " + causeChain(saldoResEx));
-                    }
-                }
-
                 GVRKUms result = (GVRKUms) umsatzJob.getJobResult();
 
-                if (result.isOK())
-                    sb = createUmsatzReport(passport, konto, saldo, result);
-                else
-                    return error(passport, handle, result.toString());
+                if (result != null && result.isOK()) {
+                    if (status != null && !status.isOK() && messageHandler != null) {
+                        messageHandler.sendMessage("Dialoghinweis, Umsätze werden trotzdem übernommen: " + status);
+                    }
+                    sb = createUmsatzReport(passport, konto, null, result);
+                } else {
+                    String detail = (result == null ? "" : result.toString());
+                    String statusText = status == null ? "" : status.toString();
+                    return error(passport, handle, statusText + " " + detail);
+                }
 
             } /* konto given */
         } catch (ScaRequiredException sca) {
@@ -1437,14 +1411,14 @@ hbciHandle = new HBCIHandler(HBCIUtils.getParam("client.passport.hbciversion.def
     List<UmsLine> buchungen = result.getFlatData();
 
     sb.append("<Accountings");
-    if (buchungen != null && buchungen.get(0) != null && buchungen.get(0).saldo != null && buchungen.get(0).saldo.value != null && buchungen.get(0).value != null) {
+    if (buchungen != null && !buchungen.isEmpty() && buchungen.get(0) != null && buchungen.get(0).saldo != null && buchungen.get(0).saldo.value != null && buchungen.get(0).value != null) {
         String amount = String.valueOf(buchungen.get(0).saldo.value.getLongValue() - buchungen.get(0).value.getLongValue());
         if (amount != null)
             sb.append(" saldoInitAmount=\"" + amount.substring(0,amount.length()-2) + "." + amount.substring(amount.length()-2) + "\"");
     }
     sb.append(">");
 
-    for (UmsLine buchung : buchungen) {
+    if (buchungen != null) for (UmsLine buchung : buchungen) {
 
         /**
          * Liste von Strings mit den Verwendungszweckzeilen. Nur wenn
@@ -2070,6 +2044,32 @@ System.out.println("DEBUG: Jobstatus:" + job.getJobResult().getJobStatus());
         return stripped.isEmpty() ? "0" : stripped;
     }
 
+    /** Kontonummer, Kontonummer plus Unterkonto, oder dieselbe IBAN. */
+    private boolean kontoMatches(Konto candidate) {
+        return kontoMatches(candidate, BankAccount);
+    }
+
+    private boolean kontoMatches(Konto candidate, String configuredNumber) {
+        if (candidate == null) {
+            return false;
+        }
+        if (ibansMatch(Iban, candidate.iban)) {
+            return true;
+        }
+        String number = stringValueRaw(candidate.number);
+        String withSub = number + stringValueRaw(candidate.subnumber);
+        return accountNumbersMatch(configuredNumber, number) || accountNumbersMatch(configuredNumber, withSub);
+    }
+
+    private static boolean ibansMatch(String configured, String candidate) {
+        if (configured == null || candidate == null) {
+            return false;
+        }
+        String a = configured.replace(" ", "").trim();
+        String b = candidate.replace(" ", "").trim();
+        return a.length() >= 15 && b.length() >= 15 && a.equalsIgnoreCase(b);
+    }
+
     private static boolean accountNumbersMatch(String configured, String candidate) {
         if (configured == null || candidate == null)
             return false;
@@ -2202,14 +2202,8 @@ System.out.println("DEBUG: Jobstatus:" + job.getJobResult().getJobStatus());
      * @param msg die Meldung.
      */
     private static String error(HBCIPassport passport, HBCIHandler handle, String msg) {
-        // Sicherstellen, dass sowohl Passport als auch Handle auch bei einem Fehler
-        // immer geschlossen werden
-        if (handle != null)
-            handle.close();
-
-        if (passport != null)
-            passport.close();
-
+        // Dialog und Keystore schließt OnlineBankingAccount.close().
+        // Ein close() hier schreibt die nach der photoTAN neuen Schlüssel nicht zurück.
         System.err.println(msg);
         return "<Error>" + msg + "</Error>";
     }
@@ -2249,20 +2243,16 @@ System.out.println("DEBUG: Jobstatus:" + job.getJobResult().getJobStatus());
                 // sollte hier aber ein staerkeres Passwort genutzt werden.
                 // Die Ergebnis-Daten muessen in dem StringBuffer "retData" platziert werden.
                 case NEED_PASSPHRASE_LOAD:
-                    // when keyfile is been loaded
-                    messageHandler.sendMessage("NEED_PASSPHRASE_LOAD");
-                    if (Secret == null)
-                        Secret = messageHandler.readMessage();
-                    messageHandler.sendMessage("PASSPHRASE_LOAD = " + "****"); // + Secret
-                    retData.replace(0, retData.length(), Secret);
-                    break;
-
                 case NEED_PASSPHRASE_SAVE:
-                    // when keyfile is been created
-                    messageHandler.sendMessage("NEED_PASSPHRASE_SAVE");
-                    if (Secret == null)
-                        Secret = messageHandler.readMessage(); 
-                    messageHandler.sendMessage("PASSPHRASE_SAVE = " + "****"); // + Secret
+                    // Passphrase der Schlüsseldatei, keine TAN. Nicht auf eine Benutzereingabe warten:
+                    // nach der photoTAN liest hbci4java die Datei erneut, und ein zweites Warten
+                    // blockiert die Session, weil die Oberfläche dafür kein Feld hat.
+                    if (Secret == null || Secret.trim().length() == 0) {
+                        Secret = "geheim";
+                    }
+                    messageHandler.sendMessage(reason == NEED_PASSPHRASE_LOAD
+                            ? "PASSPHRASE_LOAD = ****"
+                            : "PASSPHRASE_SAVE = ****");
                     retData.replace(0, retData.length(), Secret);
                     break;
 

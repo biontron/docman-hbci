@@ -42,6 +42,6 @@ cp -f hbci4j-existdb-0.6.jar exist-xar-package/content/hbci4j-existdb-0.6.jar
 (
   cd exist-xar-package
   rm -f build/hbci4java-0.6.*.xar
-  zip -qr build/hbci4java-0.6.15.xar expath-pkg.xml exist.xml repo.xml pre-install.xql post-install.xql build.xml content
+  zip -qr build/hbci4java-0.6.19.xar expath-pkg.xml exist.xml repo.xml pre-install.xql post-install.xql build.xml content
 )
-echo "Created exist-xar-package/build/hbci4java-0.6.15.xar"
+echo "Created exist-xar-package/build/hbci4java-0.6.19.xar"

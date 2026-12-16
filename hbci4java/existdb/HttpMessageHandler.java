@@ -68,7 +68,7 @@ public class HttpMessageHandler extends MessageHandler {
             // Receive-Endpoint wartet bis 60s — Client etwas laenger.
             urlConnection.setReadTimeout(70_000);
             urlConnection.setRequestProperty("User-Agent", USER_AGENT);
-            if (AuthHeaderValue != null) {
+            if (AuthHeaderValue != null && AuthHeaderValue.trim().length() > 0) {
                 urlConnection.setRequestProperty("Authorization", AuthHeaderValue);
             }
             urlConnection.setRequestProperty("Accept", "application/xml, text/plain, */*");
@@ -112,7 +112,7 @@ public class HttpMessageHandler extends MessageHandler {
             urlConnection.setConnectTimeout(15_000);
             urlConnection.setReadTimeout(30_000);
             urlConnection.setRequestProperty("User-Agent", USER_AGENT);
-            if (AuthHeaderValue != null) {
+            if (AuthHeaderValue != null && AuthHeaderValue.trim().length() > 0) {
                 urlConnection.setRequestProperty("Authorization", AuthHeaderValue);
             }
             urlConnection.setRequestProperty("Accept", "application/xml, text/plain, */*");

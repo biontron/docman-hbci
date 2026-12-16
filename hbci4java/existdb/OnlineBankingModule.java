@@ -21,7 +21,7 @@ public class OnlineBankingModule extends AbstractInternalModule {
 	public final static String PREFIX = "hbci4java";
 
 	/** Bump with each XAR that must be distinguishable after deploy/restart. */
-	public final static String VERSION = "0.6.15";
+	public final static String VERSION = "0.6.19";
 		
 	private final static FunctionDef[] functions = {
 		new FunctionDef(OnlineBankingFunctionVersion.signature, OnlineBankingFunctionVersion.class),
